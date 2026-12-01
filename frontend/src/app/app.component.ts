@@ -652,7 +652,7 @@ import { Wallet, Categoria, Transaccion, Inmueble, Inquilino, Contrato } from '.
                   class="w-full rounded bg-slate-700 px-3 py-2 text-sm text-white"
                   required>
                   @for (w of wallets(); track w.id) {
-                    <option [value]="w.id">{{ w.nombre }}</option>
+                    <option [ngValue]="w.id">{{ w.nombre }}</option>
                   }
                 </select>
               </div>
@@ -666,7 +666,7 @@ import { Wallet, Categoria, Transaccion, Inmueble, Inquilino, Contrato } from '.
                   class="w-full rounded bg-slate-700 px-3 py-2 text-sm text-white"
                   required>
                   @for (wDest of walletsDestinoTraspaso(); track wDest.id) {
-                    <option [value]="wDest.id">{{ wDest.nombre }} ({{ wDest.contexto }})</option>
+                    <option [ngValue]="wDest.id">{{ wDest.nombre }} ({{ wDest.contexto }})</option>
                   }
                 </select>
               </div>
@@ -731,7 +731,7 @@ import { Wallet, Categoria, Transaccion, Inmueble, Inquilino, Contrato } from '.
                   [disabled]="editandoTraspaso()"
                   required>
                   @for (w of wallets(); track w.id) {
-                    <option [value]="w.id">{{ w.nombre }}</option>
+                    <option [ngValue]="w.id">{{ w.nombre }}</option>
                   }
                 </select>
               </div>
@@ -2132,7 +2132,8 @@ export class AppComponent {
     this.finanzasService.getCategorias().subscribe({
       next: (data) => {
         this.categorias.set(data);
-        if (data.length > 0 && !this.nuevaTransaccion().categoriaId) {
+        const actualCatId = Number(this.nuevaTransaccion().categoriaId);
+        if (data.length > 0 && (!actualCatId || !data.some((c) => c.id === actualCatId))) {
           this.actualizarTransaccion('categoriaId', data[0].id);
         }
       },
@@ -2597,9 +2598,10 @@ export class AppComponent {
         console.log('Respuesta recibida: traspaso completado');
         this.traspaso.set({
           walletOrigenId: this.wallets()[0]?.id,
-          walletDestinoId: this.walletsDestinoTraspaso()[0]?.id,
+          walletDestinoId: undefined,
           fecha: new Date().toISOString().split('T')[0],
         });
+        this.asegurarWalletDestinoPorDefecto();
         this.cargarWallets();
         this.cargarDatos();
       },

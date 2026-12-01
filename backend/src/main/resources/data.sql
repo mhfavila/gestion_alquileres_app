@@ -9,6 +9,19 @@ INSERT INTO wallets (id, nombre, contexto) VALUES
     (3, 'Cuenta Principal',     'PERSONAL')
 ON CONFLICT (id) DO NOTHING;
 
+-- Sincronizar secuencia de wallets antes de insertar wallets secundarias sin ID explícito
+SELECT setval(pg_get_serial_sequence('wallets', 'id'), COALESCE(MAX(id), 1), MAX(id) IS NOT NULL) FROM wallets;
+
+-- Wallet de ahorro en PERSONAL (idempotente, sin colisionar IDs existentes)
+INSERT INTO wallets (nombre, contexto)
+SELECT 'Ahorro Personal', 'PERSONAL'
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM wallets
+    WHERE contexto = 'PERSONAL'
+      AND LOWER(nombre) LIKE '%ahorro%'
+);
+
 -- Catálogo limpio de Categorías reales por defecto
 INSERT INTO categorias (nombre, contexto) VALUES
     ('Alquiler Mensual',  'REAL_ESTATE'),

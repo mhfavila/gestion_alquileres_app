@@ -11,6 +11,8 @@ UPDATE configuracion_seguridad
 SET valor = '1234', actualizado_en = CURRENT_TIMESTAMP
 WHERE clave = 'APP_PASSWORD';
 
+SELECT setval(pg_get_serial_sequence('wallets', 'id'), COALESCE(MAX(id), 1), MAX(id) IS NOT NULL) FROM wallets;
+
 
 
 
