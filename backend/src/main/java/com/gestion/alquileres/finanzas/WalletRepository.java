@@ -13,9 +13,12 @@ public interface WalletRepository extends JpaRepository<Wallet, Long> {
 
     List<Wallet> findByContextoOrderByNombreAsc(Contexto contexto);
 
+    List<Wallet> findByContextoOrderByIdAsc(Contexto contexto);
+
     /**
      * Obtiene en una única consulta SQL agregada (sin N+1) todas las wallets del contexto
-     * junto con su saldo histórico real (SUM de ingresos menos gastos).
+     * junto con su saldo histórico real (SUM de ingresos menos gastos), priorizando la wallet
+     * principal (no ahorro) y ordenando por id ASC.
      */
     @Query("""
             SELECT new com.gestion.alquileres.finanzas.Wallet(
@@ -28,9 +31,26 @@ public interface WalletRepository extends JpaRepository<Wallet, Long> {
             LEFT JOIN Transaccion t ON t.wallet.id = w.id AND t.contexto = w.contexto
             WHERE w.contexto = :contexto
             GROUP BY w.id, w.nombre, w.contexto
-            ORDER BY w.nombre ASC
+            ORDER BY CASE WHEN LOWER(w.nombre) LIKE '%ahorro%' THEN 1 ELSE 0 END ASC, w.id ASC
             """)
-    List<Wallet> findByContextoConSaldoOrderByNombreAsc(@Param("contexto") Contexto contexto);
+    List<Wallet> findByContextoConSaldoOrderByPrioridadPrincipal(@Param("contexto") Contexto contexto);
+
+    /**
+     * Obtiene todas las wallets de todos los contextos ordenadas por contexto, prioridad principal e id ASC.
+     */
+    @Query("""
+            SELECT new com.gestion.alquileres.finanzas.Wallet(
+                w.id,
+                w.nombre,
+                w.contexto,
+                COALESCE(SUM(CASE WHEN t.tipo = com.gestion.alquileres.comun.TipoTransaccion.INGRESO THEN t.importe ELSE -t.importe END), 0)
+            )
+            FROM Wallet w
+            LEFT JOIN Transaccion t ON t.wallet.id = w.id AND t.contexto = w.contexto
+            GROUP BY w.id, w.nombre, w.contexto
+            ORDER BY CASE WHEN LOWER(w.nombre) LIKE '%ahorro%' THEN 1 ELSE 0 END ASC, w.id ASC
+            """)
+    List<Wallet> findAllConSaldoOrderByPrioridadPrincipal();
 
     /**
      * Balance del wallet dentro de su contexto: suma ingresos y resta gastos.

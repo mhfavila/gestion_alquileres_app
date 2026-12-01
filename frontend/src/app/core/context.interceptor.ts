@@ -14,9 +14,10 @@ export const contextInterceptor: HttpInterceptorFn = (req, next) => {
     pin = '';
   }
 
-  const headers: Record<string, string> = {
-    [CONTEXTO_HEADER]: contexto,
-  };
+  const headers: Record<string, string> = {};
+  if (!req.headers.has(CONTEXTO_HEADER)) {
+    headers[CONTEXTO_HEADER] = contexto;
+  }
   if (pin) {
     headers[PIN_HEADER] = pin;
   }

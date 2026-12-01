@@ -28,6 +28,18 @@ public class ContratoService {
         this.inquilinoRepository = inquilinoRepository;
     }
 
+    private String normalizarPeriodicidad(String periodicidad) {
+        if (periodicidad == null || periodicidad.trim().isEmpty()) {
+            return "MENSUAL";
+        }
+        String valor = periodicidad.trim().toUpperCase();
+        if (!valor.equals("MENSUAL") && !valor.equals("BIMESTRAL")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "La periodicidad debe ser MENSUAL o BIMESTRAL");
+        }
+        return valor;
+    }
+
     public List<Contrato> obtenerPorContexto() {
         log.info("Listando contratos del contexto {}", ContextoHolder.get());
         return repository.findByContextoOrderByFechaInicioDesc(ContextoHolder.get());
@@ -82,6 +94,7 @@ public class ContratoService {
 
         contrato.setInmueble(inmueble);
         contrato.setInquilino(inquilino);
+        contrato.setPeriodicidad(normalizarPeriodicidad(contrato.getPeriodicidad()));
         contrato.setContexto(contextoActual);
 
         try {
@@ -153,6 +166,7 @@ public class ContratoService {
         existente.setFechaFin(datos.getFechaFin());
         existente.setImporteMensual(datos.getImporteMensual());
         existente.setFianza(datos.getFianza());
+        existente.setPeriodicidad(normalizarPeriodicidad(datos.getPeriodicidad()));
         existente.setContexto(contextoActual);
 
         try {

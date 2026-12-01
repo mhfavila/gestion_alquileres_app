@@ -1,5 +1,6 @@
 import { Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { forkJoin } from 'rxjs';
 import { ContextoId, ContextService, PIN_STORAGE_KEY } from './core/context.service';
 import { FinanzasService } from './core/finanzas.service';
 import { InmobiliariaService } from './core/inmobiliaria.service';
@@ -113,15 +114,26 @@ import { Wallet, Categoria, Transaccion, Inmueble, Inquilino, Contrato } from '.
               <button
                 type="button"
                 class="rounded-full px-4 py-1.5 text-sm font-medium"
-                [class.bg-emerald-400]="contexto() === opcion.id"
-                [class.text-slate-950]="contexto() === opcion.id"
-                [class.bg-slate-800]="contexto() !== opcion.id"
-                [class.text-slate-100]="contexto() !== opcion.id"
-                [attr.aria-pressed]="contexto() === opcion.id"
+                [class.bg-emerald-400]="!vistaEstadisticas() && contexto() === opcion.id"
+                [class.text-slate-950]="!vistaEstadisticas() && contexto() === opcion.id"
+                [class.bg-slate-800]="vistaEstadisticas() || contexto() !== opcion.id"
+                [class.text-slate-100]="vistaEstadisticas() || contexto() !== opcion.id"
+                [attr.aria-pressed]="!vistaEstadisticas() && contexto() === opcion.id"
                 (click)="cambiar(opcion.id)">
                 {{ opcion.etiqueta }}
               </button>
             }
+            <button
+              type="button"
+              class="rounded-full px-4 py-1.5 text-sm font-medium transition-colors"
+              [class.bg-emerald-400]="vistaEstadisticas()"
+              [class.text-slate-950]="vistaEstadisticas()"
+              [class.bg-slate-800]="!vistaEstadisticas()"
+              [class.text-slate-100]="!vistaEstadisticas()"
+              [attr.aria-pressed]="vistaEstadisticas()"
+              (click)="abrirEstadisticas()">
+              📊 Estadísticas
+            </button>
           </nav>
 
           <!-- Barra de filtro de periodo temporal global y exportación CSV -->
@@ -177,15 +189,342 @@ import { Wallet, Categoria, Transaccion, Inmueble, Inquilino, Contrato } from '.
           </div>
         }
 
+        @if (vistaEstadisticas()) {
+          <!-- Vista / Pestaña: Estadísticas y Análisis de Gastos -->
+          <section class="space-y-6">
+            <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 class="text-xl font-semibold text-emerald-400">📊 Estadísticas y Análisis de Gastos</h2>
+                <p class="text-xs text-slate-400">
+                  Analiza partidas transversales (seguros, suministros, reparaciones, comunidad/IBI, hipotecas) en Cartera, Casa o Consolidado Global · Periodo: <span class="text-slate-200 font-medium">{{ etiquetaPeriodo() }}</span>
+                </p>
+              </div>
+              @if (tienenFiltrosEstadisticasActivos()) {
+                <button
+                  type="button"
+                  (click)="limpiarFiltrosEstadisticas()"
+                  class="self-start rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700">
+                  ✖ Limpiar filtros
+                </button>
+              }
+            </div>
+
+            <!-- Barra de Filtros Analíticos y Buscador Inteligente -->
+            <div class="rounded-lg border border-slate-800 bg-slate-900 p-4 space-y-4">
+              <!-- Chips de acceso rápido (1 clic) -->
+              <div>
+                <span class="mb-2 block text-xs font-medium uppercase tracking-wider text-slate-400">
+                  Filtros rápidos de partidas transversales (1 clic):
+                </span>
+                <div class="flex flex-wrap gap-2">
+                  @for (chip of chipsBusquedaRapida; track chip.etiqueta) {
+                    <button
+                      type="button"
+                      (click)="aplicarChipEstadisticas(chip.query)"
+                      class="rounded-full border px-3 py-1 text-xs font-medium transition-colors"
+                      [class.bg-emerald-500]="statsBusqueda() === chip.query"
+                      [class.text-slate-950]="statsBusqueda() === chip.query"
+                      [class.border-emerald-400]="statsBusqueda() === chip.query"
+                      [class.bg-slate-800]="statsBusqueda() !== chip.query"
+                      [class.text-slate-200]="statsBusqueda() !== chip.query"
+                      [class.border-slate-700]="statsBusqueda() !== chip.query">
+                      {{ chip.etiqueta }}
+                    </button>
+                  }
+                </div>
+              </div>
+
+              <!-- Selectores de Alcance, Inmueble, Categoría y Buscador por palabras clave -->
+              <div class="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <label class="mb-1 block text-xs text-slate-400">Alcance (Scope)</label>
+                  <select
+                    name="statsScope"
+                    [ngModel]="statsScope()"
+                    (ngModelChange)="cambiarStatsScope($event)"
+                    class="w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white">
+                    <option value="ACTUAL">Contexto actual ({{ etiquetaContexto(contexto()) }})</option>
+                    <option value="REAL_ESTATE">Cartera (REAL_ESTATE)</option>
+                    <option value="HOME">Casa (HOME)</option>
+                    <option value="GLOBAL">Global (Cartera + Casa)</option>
+                  </select>
+                </div>
+
+                @if (statsIncluyeInmobiliario()) {
+                  <div>
+                    <label class="mb-1 block text-xs text-slate-400">Inmueble</label>
+                    <select
+                      name="statsInmuebleId"
+                      [ngModel]="statsInmuebleId()"
+                      (ngModelChange)="cambiarStatsInmueble($event)"
+                      class="w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white">
+                      <option [value]="0">Todos los inmuebles</option>
+                      @for (inm of statsInmueblesDisponibles(); track inm.id) {
+                        <option [value]="inm.id">{{ inm.direccion }}</option>
+                      }
+                    </select>
+                  </div>
+                }
+
+                <div>
+                  <label class="mb-1 block text-xs text-slate-400">Categoría</label>
+                  <select
+                    name="statsCategoriaKey"
+                    [ngModel]="statsCategoriaKey()"
+                    (ngModelChange)="statsCategoriaKey.set($event)"
+                    class="w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white">
+                    <option value="TODAS">Todas las categorías</option>
+                    @for (cat of statsCategoriasDisponibles(); track cat.key) {
+                      <option [value]="cat.key">{{ cat.etiqueta }}</option>
+                    }
+                  </select>
+                </div>
+
+                <div [class.lg:col-span-2]="!statsIncluyeInmobiliario()">
+                  <label class="mb-1 block text-xs text-slate-400">Buscador inteligente (términos separados por coma = OR)</label>
+                  <div class="flex gap-2">
+                    <input
+                      type="text"
+                      name="statsBusqueda"
+                      [ngModel]="statsBusqueda()"
+                      (ngModelChange)="statsBusqueda.set($event)"
+                      placeholder="Ej: suministro, luz, agua, gas, segur..."
+                      class="w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none" />
+                    @if (tienenFiltrosEstadisticasActivos()) {
+                      <button
+                        type="button"
+                        (click)="limpiarFiltrosEstadisticas()"
+                        title="Limpiar filtros"
+                        class="shrink-0 rounded border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-slate-300 hover:bg-slate-700">
+                        Limpiar
+                      </button>
+                    }
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Panel de 4 KPIs Dinámicos (sobre los gastos filtrados) -->
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div class="rounded-lg border border-red-500/30 bg-red-500/10 p-4">
+                <p class="text-xs font-medium uppercase tracking-wider text-red-300/80">Gasto filtrado total</p>
+                <p class="mt-1 text-2xl font-bold text-red-400">
+                  -{{ formatearMoneda(statsGastoFiltradoTotal()) }}
+                </p>
+                <p class="mt-1 text-xs text-slate-400">
+                  Base alcance ({{ etiquetaPeriodo() }}): -{{ formatearMoneda(statsGastoTotalAlcance()) }}
+                </p>
+              </div>
+
+              <div class="rounded-lg border border-slate-800 bg-slate-900 p-4">
+                <p class="text-xs font-medium uppercase tracking-wider text-slate-400">Peso sobre el gasto total</p>
+                <p class="mt-1 text-2xl font-bold text-emerald-400">
+                  {{ statsPesoPorcentaje().toFixed(1).replace('.', ',') }} %
+                </p>
+                <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    class="h-full rounded-full bg-emerald-400 transition-all"
+                    [style.width.%]="statsPesoPorcentaje() > 100 ? 100 : statsPesoPorcentaje()"></div>
+                </div>
+              </div>
+
+              <div class="rounded-lg border border-slate-800 bg-slate-900 p-4">
+                <p class="text-xs font-medium uppercase tracking-wider text-slate-400">Media mensual</p>
+                <p class="mt-1 text-2xl font-bold text-slate-100">
+                  {{ formatearMoneda(statsMediaMensual()) }}
+                </p>
+                <p class="mt-1 text-xs text-slate-400">
+                  Promedio en {{ statsNumeroMesesEvaluados() }} {{ statsNumeroMesesEvaluados() === 1 ? 'mes' : 'meses' }}
+                </p>
+              </div>
+
+              <div class="rounded-lg border border-slate-800 bg-slate-900 p-4">
+                <p class="text-xs font-medium uppercase tracking-wider text-slate-400">Nº de movimientos</p>
+                <p class="mt-1 text-2xl font-bold text-amber-400">
+                  {{ statsGastosFiltrados().length }} {{ statsGastosFiltrados().length === 1 ? 'recibo' : 'recibos' }}
+                </p>
+                <p class="mt-1 text-xs text-slate-400">
+                  Importe medio: {{ formatearMoneda(statsImporteMedioRecibo()) }} / recibo
+                </p>
+              </div>
+            </div>
+
+            <!-- Visualizaciones Interactivas: Desglose por Categoría y por Inmueble -->
+            <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <!-- Desglose por Categoría (Ranking con barras horizontales) -->
+              <div class="rounded-lg border border-slate-800 bg-slate-900 p-4">
+                <div class="mb-3 flex items-center justify-between">
+                  <h3 class="text-sm font-medium text-slate-200">Desglose por Categoría (clic para filtrar)</h3>
+                  <span class="text-xs text-slate-400">{{ statsDesgloseCategorias().length }} categorías</span>
+                </div>
+                <div class="max-h-80 space-y-2.5 overflow-y-auto pr-1">
+                  @for (item of statsDesgloseCategorias(); track item.key) {
+                    <button
+                      type="button"
+                      (click)="toggleFiltroCategoriaEstadisticas(item.key)"
+                      class="w-full rounded-lg border p-2.5 text-left transition-colors"
+                      [class.border-emerald-500]="statsCategoriaKey() === item.key"
+                      [class.bg-slate-800]="statsCategoriaKey() !== item.key"
+                      [class.bg-emerald-950]="statsCategoriaKey() === item.key"
+                      [class.border-slate-800]="statsCategoriaKey() !== item.key">
+                      <div class="flex items-center justify-between text-xs">
+                        <div class="flex items-center gap-2 truncate">
+                          <span class="font-medium text-slate-100">{{ item.nombre }}</span>
+                          <span class="rounded bg-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300">
+                            {{ etiquetaContexto(item.contexto) }}
+                          </span>
+                        </div>
+                        <div class="shrink-0 font-medium text-red-400">
+                          -{{ formatearMoneda(item.importe) }}
+                          <span class="ml-1 text-slate-400">({{ item.porcentaje.toFixed(1).replace('.', ',') }}%)</span>
+                        </div>
+                      </div>
+                      <div class="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-950">
+                        <div
+                          class="h-full rounded-full bg-red-400 transition-all"
+                          [style.width.%]="item.porcentaje"></div>
+                      </div>
+                    </button>
+                  } @empty {
+                    <p class="py-6 text-center text-xs text-slate-400">No hay gastos para mostrar en este filtro</p>
+                  }
+                </div>
+              </div>
+
+              <!-- Desglose por Inmueble -->
+              <div class="rounded-lg border border-slate-800 bg-slate-900 p-4">
+                <div class="mb-3 flex items-center justify-between">
+                  <h3 class="text-sm font-medium text-slate-200">Desglose por Inmueble (clic para filtrar)</h3>
+                  <span class="text-xs text-slate-400">{{ statsDesgloseInmuebles().length }} inmuebles con gasto</span>
+                </div>
+                <div class="max-h-80 space-y-2.5 overflow-y-auto pr-1">
+                  @for (inm of statsDesgloseInmuebles(); track inm.inmuebleId) {
+                    <button
+                      type="button"
+                      (click)="toggleFiltroInmuebleEstadisticas(inm.inmuebleId)"
+                      class="w-full rounded-lg border p-2.5 text-left transition-colors"
+                      [class.border-emerald-500]="statsInmuebleId() === inm.inmuebleId"
+                      [class.bg-slate-800]="statsInmuebleId() !== inm.inmuebleId"
+                      [class.bg-emerald-950]="statsInmuebleId() === inm.inmuebleId"
+                      [class.border-slate-800]="statsInmuebleId() !== inm.inmuebleId">
+                      <div class="flex items-center justify-between text-xs">
+                        <span class="truncate font-medium text-slate-100">🏠 {{ inm.direccion }}</span>
+                        <div class="shrink-0 font-medium text-red-400">
+                          -{{ formatearMoneda(inm.importe) }}
+                          <span class="ml-1 text-slate-400">({{ inm.porcentaje.toFixed(1).replace('.', ',') }}%)</span>
+                        </div>
+                      </div>
+                      <div class="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-950">
+                        <div
+                          class="h-full rounded-full bg-amber-400 transition-all"
+                          [style.width.%]="inm.porcentaje"></div>
+                      </div>
+                    </button>
+                  } @empty {
+                    <p class="py-6 text-center text-xs text-slate-400">
+                      No hay gastos asociados a inmuebles en los movimientos filtrados
+                    </p>
+                  }
+                </div>
+              </div>
+            </div>
+
+            <!-- Evolución Mensual (YYYY-MM) con barras verticales -->
+            <div class="rounded-lg border border-slate-800 bg-slate-900 p-4">
+              <div class="mb-4 flex items-center justify-between">
+                <h3 class="text-sm font-medium text-slate-200">Evolución Mensual de Gastos (YYYY-MM)</h3>
+                <span class="text-xs text-slate-400">Detección de picos estacionales (Seguros, IBI, Reparaciones)</span>
+              </div>
+              @if (statsEvolucionMensual().length > 0) {
+                <div class="flex h-48 items-end gap-3 overflow-x-auto pt-6 pb-2">
+                  @for (m of statsEvolucionMensual(); track m.mes) {
+                    <div
+                      class="group flex min-w-[60px] flex-1 flex-col items-center"
+                      [title]="m.mes + ': -' + formatearMoneda(m.importe) + ' (' + m.cantidad + ' mov.)'">
+                      <span class="mb-1 text-[11px] font-medium text-slate-300 group-hover:text-emerald-300">
+                        {{ formatearMoneda(m.importe) }}
+                      </span>
+                      <div class="flex h-32 w-full items-end justify-center rounded bg-slate-800/60 px-2">
+                        <div
+                          class="w-full max-w-[36px] rounded-t bg-red-500/80 transition-all group-hover:bg-emerald-400"
+                          [style.height.%]="m.alturaPorcentaje < 6 ? 6 : m.alturaPorcentaje"></div>
+                      </div>
+                      <span class="mt-1.5 text-xs font-medium text-slate-400">{{ m.mes }}</span>
+                    </div>
+                  }
+                </div>
+              } @else {
+                <p class="py-6 text-center text-xs text-slate-400">Sin datos mensuales para los filtros actuales</p>
+              }
+            </div>
+
+            <!-- Tabla de Detalle de Movimientos Coincidentes -->
+            <div class="rounded-lg border border-slate-800 bg-slate-900">
+              <div class="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+                <h3 class="text-sm font-medium">Detalle de Gastos Coincidentes</h3>
+                <span class="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">
+                  {{ statsGastosFiltrados().length }} {{ statsGastosFiltrados().length === 1 ? 'movimiento' : 'movimientos' }}
+                </span>
+              </div>
+              <div class="max-h-96 overflow-x-auto overflow-y-auto">
+                <table class="w-full text-sm">
+                  <thead class="sticky top-0 bg-slate-900">
+                    <tr class="border-b border-slate-800 text-xs uppercase text-slate-400">
+                      <th class="px-4 py-3 text-left">Fecha</th>
+                      <th class="px-4 py-3 text-left">Contexto</th>
+                      <th class="px-4 py-3 text-left">Inmueble</th>
+                      <th class="px-4 py-3 text-left">Categoría</th>
+                      <th class="px-4 py-3 text-left">Descripción</th>
+                      <th class="px-4 py-3 text-right">Importe</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (g of statsGastosFiltrados(); track g.id) {
+                      <tr class="border-b border-slate-800/80 hover:bg-slate-800/40">
+                        <td class="px-4 py-2.5 whitespace-nowrap">{{ g.fecha }}</td>
+                        <td class="px-4 py-2.5">
+                          <span
+                            class="rounded-full bg-slate-800 px-2 py-0.5 text-xs"
+                            [class.text-emerald-300]="g.contexto === 'REAL_ESTATE'"
+                            [class.text-blue-300]="g.contexto === 'HOME'"
+                            [class.text-purple-300]="g.contexto === 'PERSONAL'">
+                            {{ etiquetaContexto(g.contexto) }}
+                          </span>
+                        </td>
+                        <td class="px-4 py-2.5 text-xs text-slate-300">
+                          {{ g.inmuebleId ? statsInmuebleNombre(g.inmuebleId) : '-' }}
+                        </td>
+                        <td class="px-4 py-2.5 text-xs text-slate-200">
+                          {{ statsCategoriaNombre(g.categoriaId, g.contexto) }}
+                        </td>
+                        <td class="px-4 py-2.5 text-slate-300">{{ g.descripcion || '-' }}</td>
+                        <td class="px-4 py-2.5 text-right font-semibold text-red-400 whitespace-nowrap">
+                          -{{ formatearMoneda(g.importe) }}
+                        </td>
+                      </tr>
+                    } @empty {
+                      <tr>
+                        <td colspan="6" class="px-4 py-8 text-center text-slate-400">
+                          No se encontraron gastos que coincidan con los filtros seleccionados.
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+        } @else {
+
         <!-- Sección Finanzas (visible en todos los contextos) -->
         <section class="mb-12">
           <h2 class="mb-4 text-xl font-semibold text-emerald-400">Finanzas</h2>
           
-          <!-- Wallet principal (una por contexto) -->
-          <div class="mb-6">
+          <!-- Wallets del contexto (Principal primero) -->
+          <div class="mb-6 space-y-3">
             @for (wallet of wallets(); track wallet.id) {
               <div class="rounded-lg bg-slate-800 p-4">
-                <div class="flex items-start justify-between">
+                <div class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
                   <div class="flex-1">
                     <div class="flex items-center gap-2">
                       <h3 class="font-medium">{{ wallet.nombre }}</h3>
@@ -202,6 +541,27 @@ import { Wallet, Categoria, Transaccion, Inmueble, Inquilino, Contrato } from '.
                     <p class="mt-1 text-xs text-slate-400">
                       Operativo ({{ etiquetaPeriodo() }}): {{ calcularSaldoOperativo(wallet.id).toFixed(2) }}€
                     </p>
+                  </div>
+
+                  <!-- Bloques destacados de Ingresos totales y Gastos totales individuales de la wallet en el periodo -->
+                  <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 md:min-w-[380px]">
+                    <div class="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3">
+                      <p class="text-xs font-medium uppercase tracking-wider text-emerald-300/80">
+                        Ingresos totales ({{ etiquetaPeriodo() }})
+                      </p>
+                      <p class="mt-1 text-2xl font-bold text-emerald-400">
+                        +{{ formatearMoneda(ingresosWalletPeriodo(wallet.id)) }}
+                      </p>
+                    </div>
+
+                    <div class="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3">
+                      <p class="text-xs font-medium uppercase tracking-wider text-red-300/80">
+                        Gastos totales ({{ etiquetaPeriodo() }})
+                      </p>
+                      <p class="mt-1 text-2xl font-bold text-red-400">
+                        -{{ formatearMoneda(gastosWalletPeriodo(wallet.id)) }}
+                      </p>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -279,27 +639,34 @@ import { Wallet, Categoria, Transaccion, Inmueble, Inquilino, Contrato } from '.
             }
           </div>
 
-          <!-- Traspaso entre contextos -->
+          <!-- Traspaso entre cuentas (mismo o diferente contexto) -->
           <div class="mb-6 rounded-lg bg-slate-800 p-4">
             <h3 class="mb-3 font-medium">Traspasar entre cuentas</h3>
             <form (ngSubmit)="realizarTraspaso()" class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
               <div>
                 <label class="mb-1 block text-xs text-slate-400">Wallet origen</label>
-                <div class="rounded bg-slate-700 px-3 py-2 text-sm text-slate-300">
-                  {{ wallets().at(0)?.nombre || 'Sin wallet' }}
-                </div>
+                <select
+                  [ngModel]="traspaso().walletOrigenId ?? wallets().at(0)?.id"
+                  name="walletOrigenId"
+                  (ngModelChange)="onWalletOrigenTraspasoChange($event)"
+                  class="w-full rounded bg-slate-700 px-3 py-2 text-sm text-white"
+                  required>
+                  @for (w of wallets(); track w.id) {
+                    <option [value]="w.id">{{ w.nombre }}</option>
+                  }
+                </select>
               </div>
 
               <div>
-                <label class="mb-1 block text-xs text-slate-400">Contexto destino</label>
+                <label class="mb-1 block text-xs text-slate-400">Wallet destino</label>
                 <select
-                  [ngModel]="traspaso().contextoDestino"
-                  name="contextoDestino"
-                  (ngModelChange)="actualizarTraspaso('contextoDestino', $event)"
+                  [ngModel]="traspaso().walletDestinoId"
+                  name="walletDestinoId"
+                  (ngModelChange)="actualizarTraspaso('walletDestinoId', $event)"
                   class="w-full rounded bg-slate-700 px-3 py-2 text-sm text-white"
                   required>
-                  @for (opcion of contextosDestino(); track opcion.id) {
-                    <option [value]="opcion.id">{{ opcion.etiqueta }}</option>
+                  @for (wDest of walletsDestinoTraspaso(); track wDest.id) {
+                    <option [value]="wDest.id">{{ wDest.nombre }} ({{ wDest.contexto }})</option>
                   }
                 </select>
               </div>
@@ -356,9 +723,17 @@ import { Wallet, Categoria, Transaccion, Inmueble, Inquilino, Contrato } from '.
             <form (ngSubmit)="crearTransaccion()" class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
               <div>
                 <label class="mb-1 block text-xs text-slate-400">Wallet</label>
-                <div class="rounded bg-slate-700 px-3 py-2 text-sm text-slate-300">
-                  {{ wallets().at(0)?.nombre || 'Sin wallet' }}
-                </div>
+                <select
+                  [ngModel]="nuevaTransaccion().walletId ?? wallets().at(0)?.id"
+                  name="txWalletId"
+                  (ngModelChange)="actualizarTransaccion('walletId', $event)"
+                  class="w-full rounded bg-slate-700 px-3 py-2 text-sm text-white"
+                  [disabled]="editandoTraspaso()"
+                  required>
+                  @for (w of wallets(); track w.id) {
+                    <option [value]="w.id">{{ w.nombre }}</option>
+                  }
+                </select>
               </div>
 
               <div>
@@ -561,7 +936,8 @@ import { Wallet, Categoria, Transaccion, Inmueble, Inquilino, Contrato } from '.
           <section>
             <h2 class="mb-4 text-xl font-semibold text-emerald-400">Inmobiliaria</h2>
 
-            <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
+            <!-- Fila superior: Inmuebles e Inquilinos -->
+            <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
               <!-- Inmuebles -->
               <div class="rounded-lg bg-slate-800 p-4">
                 <h3 class="mb-3 font-medium">Inmuebles</h3>
@@ -616,7 +992,7 @@ import { Wallet, Categoria, Transaccion, Inmueble, Inquilino, Contrato } from '.
                     }
                   </div>
                 </form>
-                <div class="space-y-2">
+                <div class="max-h-72 space-y-2 overflow-y-auto pr-1">
                   @for (inm of inmuebles(); track inm.id) {
                     <div class="rounded bg-slate-700 p-2 text-sm">
                       <div class="flex items-start justify-between">
@@ -706,15 +1082,20 @@ import { Wallet, Categoria, Transaccion, Inmueble, Inquilino, Contrato } from '.
                     }
                   </div>
                 </form>
-                <div class="space-y-2">
+                <div class="max-h-72 space-y-1.5 overflow-y-auto pr-1">
                   @for (inq of inquilinos(); track inq.id) {
-                    <div class="rounded bg-slate-700 p-2 text-sm">
-                      <div class="flex items-start justify-between">
-                        <div class="flex-1">
-                          <p class="font-medium">{{ inq.nombre }}</p>
-                          <p class="text-xs text-slate-400">{{ inq.email }} @if (inq.telefono) { | {{ inq.telefono }} } @if (inq.documento) { | {{ inq.documento }} }</p>
-                        </div>
-                        <div class="flex gap-1">
+                    <div class="rounded bg-slate-700 px-3 py-2 text-sm">
+                      <div class="flex items-center justify-between gap-2">
+                        <p class="font-medium truncate">{{ inq.nombre }}</p>
+                        <div class="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            (click)="inq.id && toggleDetalleInquilino(inq.id)"
+                            class="rounded bg-slate-600 px-2 py-1 text-xs text-slate-200 hover:bg-slate-500"
+                            [attr.aria-expanded]="inq.id ? inquilinoExpandido(inq.id) : false"
+                            title="Ver u ocultar datos del inquilino">
+                            {{ inq.id && inquilinoExpandido(inq.id) ? '🔼 Ocultar' : '👁️ Ver más' }}
+                          </button>
                           <button
                             type="button"
                             (click)="inq.id && editarInquilino(inq)"
@@ -731,153 +1112,235 @@ import { Wallet, Categoria, Transaccion, Inmueble, Inquilino, Contrato } from '.
                           </button>
                         </div>
                       </div>
+                      @if (inq.id && inquilinoExpandido(inq.id)) {
+                        <div class="mt-2 border-t border-slate-600/80 pt-2 text-xs text-slate-300 space-y-0.5">
+                          <p><span class="text-slate-400">Documento:</span> {{ inq.documento || 'No especificado' }}</p>
+                          <p><span class="text-slate-400">Teléfono:</span> {{ inq.telefono || 'No especificado' }}</p>
+                          <p><span class="text-slate-400">Email:</span> {{ inq.email || 'No especificado' }}</p>
+                        </div>
+                      }
                     </div>
                   } @empty {
                     <p class="text-xs text-slate-400">No hay inquilinos</p>
                   }
                 </div>
               </div>
+            </div>
 
-              <!-- Contratos -->
-              <div class="rounded-lg bg-slate-800 p-4">
-                <h3 class="mb-3 font-medium">Contratos</h3>
-                <form (ngSubmit)="crearContrato()" class="mb-4 space-y-2">
-                  <div>
-                    <label class="mb-1 block text-xs text-slate-400">Inmueble</label>
-                    <select
-                      [ngModel]="nuevoContrato().inmuebleId ?? 0"
-                      name="contratoInmuebleId"
-                      (ngModelChange)="actualizarContrato('inmuebleId', $event)"
-                      class="w-full rounded bg-slate-700 px-3 py-2 text-sm text-white"
-                      required>
-                      <option [value]="0">Selecciona inmueble...</option>
-                      @for (inm of inmuebles(); track inm.id) {
-                        <option [value]="inm.id">{{ inm.direccion }}</option>
-                      }
-                    </select>
-                  </div>
-                  <div>
-                    <label class="mb-1 block text-xs text-slate-400">Inquilino</label>
-                    <select
-                      [ngModel]="nuevoContrato().inquilinoId ?? 0"
-                      name="contratoInquilinoId"
-                      (ngModelChange)="actualizarContrato('inquilinoId', $event)"
-                      class="w-full rounded bg-slate-700 px-3 py-2 text-sm text-white"
-                      required>
-                      <option [value]="0">Selecciona inquilino...</option>
-                      @for (inq of inquilinos(); track inq.id) {
-                        <option [value]="inq.id">{{ inq.nombre }}</option>
-                      }
-                    </select>
-                  </div>
-                  <div>
-                    <label class="mb-1 block text-xs text-slate-400">Fecha inicio</label>
-                    <input
-                      type="date"
-                      [ngModel]="nuevoContrato().fechaInicio"
-                      name="contratoFechaInicio"
-                      (ngModelChange)="actualizarContrato('fechaInicio', $event)"
-                      class="w-full rounded bg-slate-700 px-3 py-2 text-sm"
-                      required />
-                  </div>
-                  <div>
-                    <label class="mb-1 block text-xs text-slate-400">Fecha fin (opcional, vacío = indefinido)</label>
-                    <input
-                      type="date"
-                      [ngModel]="nuevoContrato().fechaFin ?? ''"
-                      name="contratoFechaFin"
-                      (ngModelChange)="actualizarContrato('fechaFin', $event)"
-                      class="w-full rounded bg-slate-700 px-3 py-2 text-sm" />
-                  </div>
-                  <div>
-                    <label class="mb-1 block text-xs text-slate-400">Importe mensual (€)</label>
-                    <input
-                      type="number"
-                      [ngModel]="nuevoContrato().importeMensual ?? ''"
-                      name="contratoImporteMensual"
-                      (ngModelChange)="actualizarContrato('importeMensual', $event)"
-                      placeholder="Importe mensual"
-                      class="w-full rounded bg-slate-700 px-3 py-2 text-sm"
-                      step="0.01"
-                      required
-                      min="0.01" />
-                  </div>
-                  <div>
-                    <label class="mb-1 block text-xs text-slate-400">Fianza (€)</label>
-                    <input
-                      type="number"
-                      [ngModel]="nuevoContrato().fianza ?? 0"
-                      name="contratoFianza"
-                      (ngModelChange)="actualizarContrato('fianza', $event)"
-                      placeholder="Fianza"
-                      class="w-full rounded bg-slate-700 px-3 py-2 text-sm"
-                      step="0.01"
-                      min="0" />
-                  </div>
+            <!-- Bloque inferior amplio: Contratos (debajo de Inmuebles e Inquilinos) -->
+            <div class="mt-6 rounded-lg bg-slate-800 p-4">
+              <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div class="flex items-center gap-2">
+                  <h3 class="font-medium">Contratos</h3>
+                  <span class="rounded-full bg-slate-700 px-2.5 py-0.5 text-xs text-slate-300">
+                    {{ contratosFiltrados().length }} de {{ contratos().length }}
+                  </span>
+                </div>
 
-                  @if (errorContrato()) {
-                    <div class="rounded bg-red-500/15 border border-red-500/40 px-3 py-2 text-xs text-red-300">
-                      {{ errorContrato() }}
-                    </div>
-                  }
-
-                  <div class="flex gap-2">
-                    <button
-                      type="submit"
-                      [disabled]="guardandoContrato()"
-                      class="flex-1 rounded bg-emerald-500 px-4 py-2 text-sm font-medium text-slate-950 hover:bg-emerald-400 disabled:opacity-50">
-                      {{ guardandoContrato() ? 'Guardando...' : (editandoContratoId() ? 'Guardar cambios' : 'Añadir contrato') }}
-                    </button>
-                    @if (editandoContratoId()) {
-                      <button
-                        type="button"
-                        (click)="cancelarEdicionContrato()"
-                        class="rounded bg-slate-700 px-3 py-2 text-sm text-slate-200 hover:bg-slate-600">
-                        Cancelar
-                      </button>
+                <!-- Filtros de Contratos: por Inmueble y por Estado (Vigentes / Todos) -->
+                <div class="flex flex-wrap items-center gap-2">
+                  <select
+                    name="filtroContratoInmueble"
+                    [ngModel]="filtroContratoInmuebleId()"
+                    (ngModelChange)="cambiarFiltroContratoInmueble($event)"
+                    aria-label="Filtrar contratos por inmueble"
+                    class="rounded border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-100">
+                    <option [value]="0">Todos los inmuebles</option>
+                    @for (inm of inmuebles(); track inm.id) {
+                      <option [value]="inm.id">{{ inm.direccion }}</option>
                     }
+                  </select>
+
+                  <select
+                    name="filtroContratoEstado"
+                    [ngModel]="filtroContratoEstado()"
+                    (ngModelChange)="filtroContratoEstado.set($event)"
+                    aria-label="Filtrar contratos por estado"
+                    class="rounded border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-100">
+                    <option value="TODOS">Todos los estados</option>
+                    <option value="VIGENTES">Vigentes</option>
+                  </select>
+                </div>
+              </div>
+
+              <form (ngSubmit)="crearContrato()" class="mb-4 grid grid-cols-1 gap-3 md:grid-cols-3 lg:grid-cols-7">
+                <div>
+                  <label class="mb-1 block text-xs text-slate-400">Inmueble</label>
+                  <select
+                    [ngModel]="nuevoContrato().inmuebleId ?? 0"
+                    name="contratoInmuebleId"
+                    (ngModelChange)="actualizarContrato('inmuebleId', $event)"
+                    class="w-full rounded bg-slate-700 px-3 py-2 text-sm text-white"
+                    required>
+                    <option [value]="0">Selecciona inmueble...</option>
+                    @for (inm of inmuebles(); track inm.id) {
+                      <option [value]="inm.id">{{ inm.direccion }}</option>
+                    }
+                  </select>
+                </div>
+                <div>
+                  <label class="mb-1 block text-xs text-slate-400">Inquilino</label>
+                  <select
+                    [ngModel]="nuevoContrato().inquilinoId ?? 0"
+                    name="contratoInquilinoId"
+                    (ngModelChange)="actualizarContrato('inquilinoId', $event)"
+                    class="w-full rounded bg-slate-700 px-3 py-2 text-sm text-white"
+                    required>
+                    <option [value]="0">Selecciona inquilino...</option>
+                    @for (inq of inquilinos(); track inq.id) {
+                      <option [value]="inq.id">{{ inq.nombre }}</option>
+                    }
+                  </select>
+                </div>
+                <div>
+                  <label class="mb-1 block text-xs text-slate-400">Fecha inicio</label>
+                  <input
+                    type="date"
+                    [ngModel]="nuevoContrato().fechaInicio"
+                    name="contratoFechaInicio"
+                    (ngModelChange)="actualizarContrato('fechaInicio', $event)"
+                    class="w-full rounded bg-slate-700 px-3 py-2 text-sm"
+                    required />
+                </div>
+                <div>
+                  <label class="mb-1 block text-xs text-slate-400">Fecha fin (opcional)</label>
+                  <input
+                    type="date"
+                    [ngModel]="nuevoContrato().fechaFin ?? ''"
+                    name="contratoFechaFin"
+                    (ngModelChange)="actualizarContrato('fechaFin', $event)"
+                    class="w-full rounded bg-slate-700 px-3 py-2 text-sm" />
+                </div>
+                <div>
+                  <label class="mb-1 block text-xs text-slate-400">Importe (€)</label>
+                  <input
+                    type="number"
+                    [ngModel]="nuevoContrato().importeMensual ?? ''"
+                    name="contratoImporteMensual"
+                    (ngModelChange)="actualizarContrato('importeMensual', $event)"
+                    placeholder="Importe"
+                    class="w-full rounded bg-slate-700 px-3 py-2 text-sm"
+                    step="0.01"
+                    required
+                    min="0.01" />
+                </div>
+                <div>
+                  <label class="mb-1 block text-xs text-slate-400">Fianza (€)</label>
+                  <input
+                    type="number"
+                    [ngModel]="nuevoContrato().fianza ?? 0"
+                    name="contratoFianza"
+                    (ngModelChange)="actualizarContrato('fianza', $event)"
+                    placeholder="Fianza"
+                    class="w-full rounded bg-slate-700 px-3 py-2 text-sm"
+                    step="0.01"
+                    min="0" />
+                </div>
+                <div>
+                  <label class="mb-1 block text-xs text-slate-400">Periodicidad</label>
+                  <select
+                    [ngModel]="nuevoContrato().periodicidad ?? 'MENSUAL'"
+                    name="contratoPeriodicidad"
+                    (ngModelChange)="actualizarContrato('periodicidad', $event)"
+                    class="w-full rounded bg-slate-700 px-3 py-2 text-sm text-white"
+                    required>
+                    <option value="MENSUAL">Mensual</option>
+                    <option value="BIMESTRAL">Bimestral</option>
+                  </select>
+                </div>
+
+                @if (errorContrato()) {
+                  <div class="col-span-full rounded bg-red-500/15 border border-red-500/40 px-3 py-2 text-xs text-red-300">
+                    {{ errorContrato() }}
                   </div>
-                </form>
-                <div class="space-y-2">
-                  @for (cont of contratos(); track cont.id) {
-                    <div class="rounded bg-slate-700 p-2 text-sm">
-                      <div class="flex items-start justify-between">
-                        <div class="flex-1">
-                          <p class="font-medium">{{ cont.importeMensual }}€/mes - Fianza: {{ cont.fianza }}€</p>
-                          <p class="text-xs text-slate-400">{{ cont.fechaInicio }} @if (cont.fechaFin) { - {{ cont.fechaFin }} } @else { - Indefinido }</p>
-                          <p class="text-xs text-slate-500">Inmueble: {{ inmuebleNombre(cont.inmuebleId) }} | Inquilino: {{ inquilinoNombre(cont.inquilinoId) }}</p>
-                          @switch (estadoContrato(cont)) {
-                            @case ('FINALIZADO') {
-                              <span class="mt-1 inline-block rounded-full bg-slate-600 px-2 py-0.5 text-xs text-slate-300">
-                                CONTRATO FINALIZADO
+                }
+
+                <div class="col-span-full flex justify-end gap-2">
+                  <button
+                    type="submit"
+                    [disabled]="guardandoContrato()"
+                    class="rounded bg-emerald-500 px-4 py-2 text-sm font-medium text-slate-950 hover:bg-emerald-400 disabled:opacity-50">
+                    {{ guardandoContrato() ? 'Guardando...' : (editandoContratoId() ? 'Guardar cambios' : 'Añadir contrato') }}
+                  </button>
+                  @if (editandoContratoId()) {
+                    <button
+                      type="button"
+                      (click)="cancelarEdicionContrato()"
+                      class="rounded bg-slate-700 px-3 py-2 text-sm text-slate-200 hover:bg-slate-600">
+                      Cancelar
+                    </button>
+                  }
+                </div>
+              </form>
+
+              <!-- Listado scrollable de tarjetas de contrato compactas -->
+              <div class="max-h-96 overflow-y-auto pr-1">
+                <div class="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                  @for (cont of contratosFiltrados(); track cont.id) {
+                    <div class="rounded bg-slate-700 p-2.5 text-sm">
+                      <div class="flex items-start justify-between gap-2">
+                        <div class="flex-1 min-w-0">
+                          <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <p class="font-medium">{{ cont.importeMensual }}€/{{ cont.periodicidad === 'BIMESTRAL' ? 'bimestre' : 'mes' }}</p>
+                            @if (cont.periodicidad === 'BIMESTRAL') {
+                              <span class="rounded bg-blue-500/20 border border-blue-500/40 px-1.5 py-0.5 text-[11px] font-medium text-blue-300">
+                                Bimestral
                               </span>
                             }
-                            @case ('NO_INICIADO') {
-                              <span class="mt-1 inline-block rounded-full bg-slate-600/60 px-2 py-0.5 text-xs text-slate-300">
-                                AÚN NO INICIADO ({{ mesReferenciaCobro() }})
-                              </span>
-                            }
-                            @case ('COBRADO') {
-                              <span class="mt-1 inline-block rounded-full bg-emerald-500/20 px-2 py-0.5 text-xs text-emerald-300">
-                                COBRADO ESTE MES ({{ mesReferenciaCobro() }})
-                              </span>
-                            }
-                            @case ('PENDIENTE') {
-                              <span class="mt-1 inline-block rounded-full bg-amber-500/20 px-2 py-0.5 text-xs text-amber-300">
-                                PENDIENTE DE COBRO ({{ mesReferenciaCobro() }})
-                              </span>
-                              @if (cont.id) {
-                                <button
-                                  type="button"
-                                  (click)="cobrarMes(cont)"
-                                  class="ml-2 mt-1 rounded bg-emerald-500 px-2 py-0.5 text-xs font-medium text-slate-950 hover:bg-emerald-400">
-                                  Cobrar mes (+{{ cont.importeMensual }} €)
-                                </button>
+                            <span class="text-xs text-slate-400">· Fianza: {{ cont.fianza }}€</span>
+                            <span class="text-xs text-slate-400">· {{ cont.fechaInicio }} @if (cont.fechaFin) { → {{ cont.fechaFin }} } @else { → Indefinido }</span>
+                          </div>
+                          <p class="mt-0.5 truncate text-xs text-slate-300">
+                            🏠 {{ inmuebleNombre(cont.inmuebleId) }} <span class="text-slate-500">|</span> 👤 {{ inquilinoNombre(cont.inquilinoId) }}
+                          </p>
+                          <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            @switch (estadoContrato(cont)) {
+                              @case ('FINALIZADO') {
+                                <span class="inline-block rounded-full bg-slate-600 px-2 py-0.5 text-xs text-slate-300">
+                                  CONTRATO FINALIZADO
+                                </span>
+                              }
+                              @case ('NO_INICIADO') {
+                                <span class="inline-block rounded-full bg-slate-600/60 px-2 py-0.5 text-xs text-slate-300">
+                                  AÚN NO INICIADO ({{ mesReferenciaCobro() }})
+                                </span>
+                              }
+                              @case ('COBRADO') {
+                                <span class="inline-block rounded-full bg-emerald-500/20 px-2 py-0.5 text-xs text-emerald-300">
+                                  🟢 COBRADO ESTE MES ({{ mesReferenciaCobro() }})
+                                </span>
+                              }
+                              @case ('CUBIERTO_BIMESTRAL') {
+                                <span class="inline-block rounded-full bg-blue-500/20 border border-blue-500/40 px-2 py-0.5 text-xs text-blue-300">
+                                  🔵 CUBIERTO POR PAGO BIMESTRAL
+                                </span>
+                              }
+                              @case ('PENDIENTE') {
+                                <span class="inline-block rounded-full bg-amber-500/20 px-2 py-0.5 text-xs text-amber-300">
+                                  PENDIENTE DE COBRO ({{ mesReferenciaCobro() }})
+                                </span>
+                                @if (cont.id) {
+                                  <button
+                                    type="button"
+                                    (click)="cobrarMes(cont)"
+                                    class="rounded bg-emerald-500 px-2 py-0.5 text-xs font-medium text-slate-950 hover:bg-emerald-400">
+                                    Cobrar mes (+{{ cont.importeMensual }} €)
+                                  </button>
+                                }
                               }
                             }
-                          }
+                            @if (cont.id && estadoContrato(cont) !== 'FINALIZADO') {
+                              <button
+                                type="button"
+                                (click)="finalizarContrato(cont)"
+                                class="rounded border border-slate-500 bg-slate-800 px-2 py-0.5 text-xs text-slate-200 hover:bg-slate-600"
+                                title="Finalizar contrato con fecha de hoy">
+                                🚪 Finalizar contrato
+                              </button>
+                            }
+                          </div>
                         </div>
-                        <div class="flex gap-1">
+                        <div class="flex shrink-0 gap-1">
                           <button
                             type="button"
                             (click)="cont.id && editarContrato(cont)"
@@ -896,12 +1359,13 @@ import { Wallet, Categoria, Transaccion, Inmueble, Inquilino, Contrato } from '.
                       </div>
                     </div>
                   } @empty {
-                    <p class="text-xs text-slate-400">No hay contratos</p>
+                    <p class="col-span-full py-4 text-center text-xs text-slate-400">No hay contratos que coincidan con el filtro seleccionado</p>
                   }
                 </div>
               </div>
             </div>
           </section>
+        }
         }
       </div>
       }
@@ -922,7 +1386,29 @@ export class AppComponent {
     { id: 'PERSONAL', etiqueta: 'Personal' },
   ];
 
+  // Vista Estadísticas y Análisis de Gastos
+  readonly vistaEstadisticas = signal<boolean>(false);
+  readonly statsScope = signal<'ACTUAL' | 'REAL_ESTATE' | 'HOME' | 'GLOBAL'>('GLOBAL');
+  readonly statsInmuebleId = signal<number>(0);
+  readonly statsCategoriaKey = signal<string>('TODAS');
+  readonly statsBusqueda = signal<string>('');
+
+  readonly statsTransacciones = signal<Transaccion[]>([]);
+  readonly statsCategorias = signal<Categoria[]>([]);
+  readonly statsInmuebles = signal<Inmueble[]>([]);
+
+  readonly chipsBusquedaRapida: { etiqueta: string; query: string }[] = [
+    { etiqueta: '🛡️ Todos los seguros', query: 'segur' },
+    { etiqueta: '⚡ Suministros (Luz/Agua/Gas)', query: 'suministro, luz, agua, gas, telefono' },
+    { etiqueta: '🏢 Comunidad e IBI', query: 'comunidad, ibi, basura' },
+    { etiqueta: '🔧 Reparaciones', query: 'reparacion' },
+    { etiqueta: '🏦 Hipotecas', query: 'hipoteca' },
+  ];
+
   readonly titulo = computed(() => {
+    if (this.vistaEstadisticas()) {
+      return 'Estadísticas y Análisis de Gastos';
+    }
     switch (this.contexto()) {
       case 'REAL_ESTATE':
         return 'Comunidad de bienes';
@@ -934,6 +1420,9 @@ export class AppComponent {
   });
 
   readonly descripcion = computed(() => {
+    if (this.vistaEstadisticas()) {
+      return 'Análisis transversal de gastos de Cartera, Casa y consolidado Global.';
+    }
     switch (this.contexto()) {
       case 'REAL_ESTATE':
         return 'Inmuebles, contratos y movimientos de la cartera.';
@@ -970,6 +1459,11 @@ export class AppComponent {
         base.add(t.fecha.slice(0, 4));
       }
     }
+    for (const t of this.statsTransacciones()) {
+      if (t.fecha && t.fecha.length >= 4) {
+        base.add(t.fecha.slice(0, 4));
+      }
+    }
     return Array.from(base).sort();
   });
 
@@ -987,6 +1481,34 @@ export class AppComponent {
     return todas;
   });
 
+  readonly ingresosTotalesPeriodo = computed(() => {
+    return this.transaccionesFiltradas()
+      .filter((t) => t.tipo === 'INGRESO')
+      .reduce((acc, t) => acc + Number(t.importe || 0), 0);
+  });
+
+  readonly gastosTotalesPeriodo = computed(() => {
+    return this.transaccionesFiltradas()
+      .filter((t) => t.tipo === 'GASTO')
+      .reduce((acc, t) => acc + Number(t.importe || 0), 0);
+  });
+
+  ingresosWalletPeriodo(walletId: number): number {
+    return this.transaccionesFiltradas()
+      .filter((t) => t.walletId === walletId && t.tipo === 'INGRESO')
+      .reduce((acc, t) => acc + Number(t.importe || 0), 0);
+  }
+
+  gastosWalletPeriodo(walletId: number): number {
+    return this.transaccionesFiltradas()
+      .filter((t) => t.walletId === walletId && t.tipo === 'GASTO')
+      .reduce((acc, t) => acc + Number(t.importe || 0), 0);
+  }
+
+  formatearMoneda(importe: number): string {
+    return `${Number(importe || 0).toFixed(2).replace('.', ',')} €`;
+  }
+
   readonly etiquetaPeriodo = computed(() => {
     const modo = this.modoPeriodo();
     if (modo === 'MENSUAL') return this.filtroMes() || 'Mensual';
@@ -1002,10 +1524,26 @@ export class AppComponent {
     return `${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, '0')}`;
   });
 
+  calcularMesAnterior(mesYYYYMM: string): string {
+    const partes = (mesYYYYMM || '').split('-');
+    if (partes.length < 2) return '';
+    let anio = Number(partes[0]);
+    let mes = Number(partes[1]);
+    if (!anio || !mes) return '';
+    mes -= 1;
+    if (mes < 1) {
+      mes = 12;
+      anio -= 1;
+    }
+    return `${anio}-${String(mes).padStart(2, '0')}`;
+  }
+
   // Finanzas
   readonly wallets = signal<Wallet[]>([]);
+  readonly todasWallets = signal<Wallet[]>([]);
   readonly categorias = signal<Categoria[]>([]);
   readonly transacciones = signal<Transaccion[]>([]);
+  readonly transaccionesMesAnterior = signal<Transaccion[]>([]);
   readonly nuevaTransaccion = signal<Partial<Transaccion>>({
     tipo: 'GASTO',
     fecha: new Date().toISOString().split('T')[0],
@@ -1017,12 +1555,19 @@ export class AppComponent {
   readonly mostrarFormCategoria = signal(false);
   readonly traspaso = signal<{
     walletOrigenId?: number;
+    walletDestinoId?: number;
     contextoDestino?: ContextoId;
     importe?: number;
     fecha: string;
     descripcion?: string;
   }>({
     fecha: new Date().toISOString().split('T')[0],
+  });
+
+  readonly walletsDestinoTraspaso = computed(() => {
+    const origenId = Number(this.traspaso().walletOrigenId ?? this.wallets()[0]?.id ?? 0);
+    const todas = this.todasWallets().length > 0 ? this.todasWallets() : this.wallets();
+    return todas.filter((w) => w.id !== origenId);
   });
 
   // Inmobiliaria
@@ -1036,9 +1581,29 @@ export class AppComponent {
     inquilinoId: 0,
     fechaInicio: new Date().toISOString().split('T')[0],
     fianza: 0,
+    periodicidad: 'MENSUAL',
   });
   readonly guardandoContrato = signal<boolean>(false);
   readonly errorContrato = signal<string>('');
+
+  // Filtros de contratos y detalle plegable de inquilinos
+  readonly filtroContratoInmuebleId = signal<number>(0);
+  readonly filtroContratoEstado = signal<'TODOS' | 'VIGENTES'>('TODOS');
+  readonly inquilinosExpandidos = signal<Set<number>>(new Set());
+
+  readonly contratosFiltrados = computed(() => {
+    const inmuebleId = Number(this.filtroContratoInmuebleId());
+    const estadoFiltro = this.filtroContratoEstado();
+    return this.contratos().filter((cont) => {
+      if (inmuebleId > 0 && Number(cont.inmuebleId) !== inmuebleId) {
+        return false;
+      }
+      if (estadoFiltro === 'VIGENTES' && this.estadoContrato(cont) === 'FINALIZADO') {
+        return false;
+      }
+      return true;
+    });
+  });
 
   // Modo edición (IDs en edición o null)
   readonly editandoCategoriaId = signal<number | null>(null);
@@ -1065,6 +1630,7 @@ export class AppComponent {
       this.modoPeriodo();
       this.filtroMes();
       this.filtroAnio();
+      this.vistaEstadisticas();
       if (!this.bloqueado()) {
         this.cargarDatos();
       }
@@ -1099,7 +1665,7 @@ export class AppComponent {
         this.errorPin.set('');
         this.pinAccesoInput.set('');
         this.bloqueado.set(false);
-        this.wallets.set(data);
+        this.wallets.set(this.ordenarWalletsPrioridadPrincipal(data));
         this.cargarDatos();
       },
       error: (err) => {
@@ -1165,7 +1731,330 @@ export class AppComponent {
   }
 
   cambiar(contexto: ContextoId): void {
+    this.vistaEstadisticas.set(false);
     this.context.cambiar(contexto);
+  }
+
+  abrirEstadisticas(): void {
+    this.vistaEstadisticas.set(true);
+    this.cargarDatosEstadisticas();
+  }
+
+  etiquetaContexto(ctx: string): string {
+    switch (ctx) {
+      case 'REAL_ESTATE':
+        return 'Cartera';
+      case 'HOME':
+        return 'Casa';
+      case 'PERSONAL':
+        return 'Personal';
+      default:
+        return ctx;
+    }
+  }
+
+  private normalizarTextoBusqueda(texto: string): string {
+    return (texto || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+  }
+
+  readonly statsContextosActivos = computed<ContextoId[]>(() => {
+    const scope = this.statsScope();
+    if (scope === 'REAL_ESTATE') return ['REAL_ESTATE'];
+    if (scope === 'HOME') return ['HOME'];
+    if (scope === 'GLOBAL') return ['REAL_ESTATE', 'HOME'];
+    return [this.contexto()];
+  });
+
+  readonly statsIncluyeInmobiliario = computed(() => {
+    return this.statsContextosActivos().includes('REAL_ESTATE');
+  });
+
+  readonly statsInmueblesDisponibles = computed(() => {
+    const lista = this.statsInmuebles().length > 0 ? this.statsInmuebles() : this.inmuebles();
+    return lista;
+  });
+
+  readonly statsCategoriasDisponibles = computed(() => {
+    const contextos = new Set(this.statsContextosActivos());
+    const todas = this.statsCategorias().length > 0 ? this.statsCategorias() : this.categorias();
+    return todas
+      .filter((c) => contextos.has(c.contexto as ContextoId) && c.nombre !== 'Traspaso Interno')
+      .map((c) => ({
+        key: `${c.contexto}:${c.id}`,
+        id: c.id,
+        nombre: c.nombre,
+        contexto: c.contexto,
+        etiqueta: contextos.size > 1 ? `${c.nombre} (${this.etiquetaContexto(c.contexto)})` : c.nombre,
+      }))
+      .sort((a, b) => a.etiqueta.localeCompare(b.etiqueta));
+  });
+
+  statsCategoriaNombre(categoriaId: number, contexto?: string): string {
+    const todas = this.statsCategorias().length > 0 ? this.statsCategorias() : this.categorias();
+    const encontrada = todas.find((c) => c.id === categoriaId && (!contexto || c.contexto === contexto))
+      || todas.find((c) => c.id === categoriaId);
+    return encontrada?.nombre || '-';
+  }
+
+  statsInmuebleNombre(inmuebleId: number): string {
+    const lista = this.statsInmueblesDisponibles();
+    return lista.find((i) => i.id === inmuebleId)?.direccion || 'Inmueble #' + inmuebleId;
+  }
+
+  statsWalletNombre(walletId: number): string {
+    const todas = this.todasWallets().length > 0 ? this.todasWallets() : this.wallets();
+    return todas.find((w) => w.id === walletId)?.nombre || '';
+  }
+
+  private filtrarPorPeriodoActivo(lista: Transaccion[]): Transaccion[] {
+    const modo = this.modoPeriodo();
+    if (modo === 'MENSUAL') {
+      const mes = this.filtroMes();
+      return mes ? lista.filter((t) => t.fecha.startsWith(mes)) : lista;
+    }
+    if (modo === 'ANUAL') {
+      const anio = this.filtroAnio();
+      return anio ? lista.filter((t) => t.fecha.startsWith(anio)) : lista;
+    }
+    return lista;
+  }
+
+  readonly statsGastosBaseAlcance = computed(() => {
+    const contextos = new Set(this.statsContextosActivos());
+    const fuente = this.statsTransacciones().length > 0 ? this.statsTransacciones() : this.transacciones();
+    const delPeriodo = this.filtrarPorPeriodoActivo(fuente);
+    return delPeriodo.filter((t) => {
+      if (t.tipo !== 'GASTO') return false;
+      if (!contextos.has(t.contexto as ContextoId)) return false;
+      const nombreCat = this.statsCategoriaNombre(t.categoriaId, t.contexto);
+      if (nombreCat === 'Traspaso Interno' || !!t.traspasoParId) return false;
+      return true;
+    });
+  });
+
+  readonly statsGastosFiltrados = computed(() => {
+    const base = this.statsGastosBaseAlcance();
+    const inmuebleId = Number(this.statsInmuebleId());
+    const catKey = this.statsCategoriaKey();
+    const queryRaw = this.statsBusqueda();
+    const terminos = queryRaw
+      .split(',')
+      .map((term) => this.normalizarTextoBusqueda(term))
+      .filter((term) => term.length > 0);
+
+    return base
+      .filter((t) => {
+        if (this.statsIncluyeInmobiliario() && inmuebleId > 0) {
+          if (Number(t.inmuebleId) !== inmuebleId) return false;
+        }
+        if (catKey && catKey !== 'TODAS') {
+          if (`${t.contexto}:${t.categoriaId}` !== catKey) return false;
+        }
+        if (terminos.length > 0) {
+          const desc = this.normalizarTextoBusqueda(t.descripcion || '');
+          const cat = this.normalizarTextoBusqueda(this.statsCategoriaNombre(t.categoriaId, t.contexto));
+          const inm = t.inmuebleId ? this.normalizarTextoBusqueda(this.statsInmuebleNombre(t.inmuebleId)) : '';
+          const wal = this.normalizarTextoBusqueda(this.statsWalletNombre(t.walletId));
+          const textoCompleto = `${desc} ${cat} ${inm} ${wal}`;
+          const coincideAlguno = terminos.some((term) => textoCompleto.includes(term));
+          if (!coincideAlguno) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
+  });
+
+  readonly statsGastoTotalAlcance = computed(() => {
+    return this.statsGastosBaseAlcance().reduce((acc, t) => acc + Number(t.importe || 0), 0);
+  });
+
+  readonly statsGastoFiltradoTotal = computed(() => {
+    return this.statsGastosFiltrados().reduce((acc, t) => acc + Number(t.importe || 0), 0);
+  });
+
+  readonly statsPesoPorcentaje = computed(() => {
+    const totalAlcance = this.statsGastoTotalAlcance();
+    if (totalAlcance <= 0) return 0;
+    return (this.statsGastoFiltradoTotal() / totalAlcance) * 100;
+  });
+
+  readonly statsNumeroMesesEvaluados = computed(() => {
+    const meses = new Set<string>();
+    for (const g of this.statsGastosFiltrados()) {
+      if (g.fecha && g.fecha.length >= 7) {
+        meses.add(g.fecha.slice(0, 7));
+      }
+    }
+    return Math.max(1, meses.size);
+  });
+
+  readonly statsMediaMensual = computed(() => {
+    const total = this.statsGastoFiltradoTotal();
+    if (total <= 0) return 0;
+    return total / this.statsNumeroMesesEvaluados();
+  });
+
+  readonly statsImporteMedioRecibo = computed(() => {
+    const lista = this.statsGastosFiltrados();
+    if (lista.length === 0) return 0;
+    return this.statsGastoFiltradoTotal() / lista.length;
+  });
+
+  readonly statsDesgloseCategorias = computed(() => {
+    const totalFiltrado = this.statsGastoFiltradoTotal();
+    const mapa = new Map<string, { key: string; id: number; nombre: string; contexto: string; importe: number }>();
+
+    for (const g of this.statsGastosFiltrados()) {
+      const key = `${g.contexto}:${g.categoriaId}`;
+      const actual = mapa.get(key);
+      if (actual) {
+        actual.importe += Number(g.importe || 0);
+      } else {
+        mapa.set(key, {
+          key,
+          id: g.categoriaId,
+          nombre: this.statsCategoriaNombre(g.categoriaId, g.contexto),
+          contexto: g.contexto,
+          importe: Number(g.importe || 0),
+        });
+      }
+    }
+
+    return Array.from(mapa.values())
+      .sort((a, b) => b.importe - a.importe)
+      .map((item) => ({
+        ...item,
+        porcentaje: totalFiltrado > 0 ? (item.importe / totalFiltrado) * 100 : 0,
+      }));
+  });
+
+  readonly statsDesgloseInmuebles = computed(() => {
+    const totalFiltrado = this.statsGastoFiltradoTotal();
+    const mapa = new Map<number, { inmuebleId: number; direccion: string; importe: number }>();
+
+    for (const g of this.statsGastosFiltrados()) {
+      if (!g.inmuebleId) continue;
+      const id = Number(g.inmuebleId);
+      const actual = mapa.get(id);
+      if (actual) {
+        actual.importe += Number(g.importe || 0);
+      } else {
+        mapa.set(id, {
+          inmuebleId: id,
+          direccion: this.statsInmuebleNombre(id),
+          importe: Number(g.importe || 0),
+        });
+      }
+    }
+
+    return Array.from(mapa.values())
+      .sort((a, b) => b.importe - a.importe)
+      .map((item) => ({
+        ...item,
+        porcentaje: totalFiltrado > 0 ? (item.importe / totalFiltrado) * 100 : 0,
+      }));
+  });
+
+  readonly statsEvolucionMensual = computed(() => {
+    const mapa = new Map<string, { mes: string; importe: number; cantidad: number }>();
+    for (const g of this.statsGastosFiltrados()) {
+      if (!g.fecha || g.fecha.length < 7) continue;
+      const mes = g.fecha.slice(0, 7);
+      const actual = mapa.get(mes);
+      if (actual) {
+        actual.importe += Number(g.importe || 0);
+        actual.cantidad += 1;
+      } else {
+        mapa.set(mes, {
+          mes,
+          importe: Number(g.importe || 0),
+          cantidad: 1,
+        });
+      }
+    }
+
+    const ordenado = Array.from(mapa.values()).sort((a, b) => a.mes.localeCompare(b.mes));
+    const maxImporte = ordenado.reduce((max, item) => (item.importe > max ? item.importe : max), 0);
+
+    return ordenado.map((item) => ({
+      ...item,
+      alturaPorcentaje: maxImporte > 0 ? (item.importe / maxImporte) * 100 : 0,
+    }));
+  });
+
+  tienenFiltrosEstadisticasActivos(): boolean {
+    return (
+      this.statsInmuebleId() > 0 ||
+      this.statsCategoriaKey() !== 'TODAS' ||
+      this.statsBusqueda().trim().length > 0
+    );
+  }
+
+  limpiarFiltrosEstadisticas(): void {
+    this.statsInmuebleId.set(0);
+    this.statsCategoriaKey.set('TODAS');
+    this.statsBusqueda.set('');
+  }
+
+  aplicarChipEstadisticas(query: string): void {
+    if (this.statsBusqueda() === query) {
+      this.statsBusqueda.set('');
+    } else {
+      this.statsBusqueda.set(query);
+    }
+  }
+
+  cambiarStatsScope(nuevoScope: 'ACTUAL' | 'REAL_ESTATE' | 'HOME' | 'GLOBAL'): void {
+    this.statsScope.set(nuevoScope);
+    this.statsCategoriaKey.set('TODAS');
+    if (!this.statsIncluyeInmobiliario()) {
+      this.statsInmuebleId.set(0);
+    }
+  }
+
+  cambiarStatsInmueble(valor: any): void {
+    this.statsInmuebleId.set(Number(valor) || 0);
+  }
+
+  toggleFiltroCategoriaEstadisticas(key: string): void {
+    this.statsCategoriaKey.set(this.statsCategoriaKey() === key ? 'TODAS' : key);
+  }
+
+  toggleFiltroInmuebleEstadisticas(inmuebleId: number): void {
+    this.statsInmuebleId.set(this.statsInmuebleId() === inmuebleId ? 0 : inmuebleId);
+  }
+
+  private cargarDatosEstadisticas(): void {
+    if (this.bloqueado()) return;
+    const filtro = this.obtenerFiltroPeriodo();
+    forkJoin({
+      txRealEstate: this.finanzasService.getTransacciones(filtro, 'REAL_ESTATE'),
+      txHome: this.finanzasService.getTransacciones(filtro, 'HOME'),
+      txPersonal: this.finanzasService.getTransacciones(filtro, 'PERSONAL'),
+      catRealEstate: this.finanzasService.getCategorias('REAL_ESTATE'),
+      catHome: this.finanzasService.getCategorias('HOME'),
+      catPersonal: this.finanzasService.getCategorias('PERSONAL'),
+      inmRealEstate: this.inmobiliariaService.getInmuebles('REAL_ESTATE'),
+    }).subscribe({
+      next: (res) => {
+        this.statsTransacciones.set([
+          ...res.txRealEstate,
+          ...res.txHome,
+          ...res.txPersonal,
+        ]);
+        this.statsCategorias.set([
+          ...res.catRealEstate,
+          ...res.catHome,
+          ...res.catPersonal,
+        ]);
+        this.statsInmuebles.set(res.inmRealEstate);
+      },
+      error: (err) => this.manejarErrorAuth(err),
+    });
   }
 
   private obtenerFiltroPeriodo(): { mes?: string; anio?: string | number } | undefined {
@@ -1179,17 +2068,61 @@ export class AppComponent {
     return undefined;
   }
 
+  private ordenarWalletsPrioridadPrincipal(lista: Wallet[]): Wallet[] {
+    return [...lista].sort((a, b) => {
+      const aAhorro = (a.nombre || '').toLowerCase().includes('ahorro') ? 1 : 0;
+      const bAhorro = (b.nombre || '').toLowerCase().includes('ahorro') ? 1 : 0;
+      if (aAhorro !== bAhorro) {
+        return aAhorro - bAhorro;
+      }
+      return (a.id ?? 0) - (b.id ?? 0);
+    });
+  }
+
   private cargarWallets(): void {
     if (this.bloqueado()) return;
     this.finanzasService.getWallets().subscribe({
       next: (data) => {
-        this.wallets.set(data);
-        if (data.length > 0) {
-          this.actualizarTransaccion('walletId', data[0].id);
+        const ordenadas = this.ordenarWalletsPrioridadPrincipal(data);
+        this.wallets.set(ordenadas);
+        if (ordenadas.length > 0) {
+          const principalId = ordenadas[0].id;
+          const actualTxWalletId = Number(this.nuevaTransaccion().walletId);
+          if (!this.editandoTransaccionId() || !ordenadas.some((w) => w.id === actualTxWalletId)) {
+            this.actualizarTransaccion('walletId', principalId);
+          }
+          const actualOrigenId = Number(this.traspaso().walletOrigenId);
+          if (!actualOrigenId || !ordenadas.some((w) => w.id === actualOrigenId)) {
+            this.actualizarTraspaso('walletOrigenId', principalId);
+          }
         }
+        this.asegurarWalletDestinoPorDefecto();
       },
       error: (err) => this.manejarErrorAuth(err),
     });
+    this.finanzasService.getTodasWallets().subscribe({
+      next: (todas) => {
+        this.todasWallets.set(this.ordenarWalletsPrioridadPrincipal(todas));
+        this.asegurarWalletDestinoPorDefecto();
+      },
+      error: () => {
+        // Fallback si aún no está disponible
+      },
+    });
+  }
+
+  private asegurarWalletDestinoPorDefecto(): void {
+    const destinos = this.walletsDestinoTraspaso();
+    const actualDestinoId = Number(this.traspaso().walletDestinoId);
+    if (destinos.length > 0 && (!actualDestinoId || !destinos.some((w) => w.id === actualDestinoId))) {
+      this.actualizarTraspaso('walletDestinoId', destinos[0].id);
+    }
+  }
+
+  onWalletOrigenTraspasoChange(valor: any): void {
+    const nuevoOrigenId = Number(valor);
+    this.actualizarTraspaso('walletOrigenId', nuevoOrigenId);
+    this.asegurarWalletDestinoPorDefecto();
   }
 
   private cargarDatos(): void {
@@ -1209,6 +2142,15 @@ export class AppComponent {
       next: (data) => this.transacciones.set(data),
       error: (err) => this.manejarErrorAuth(err),
     });
+    const mesAnterior = this.calcularMesAnterior(this.mesReferenciaCobro());
+    if (mesAnterior) {
+      this.finanzasService.getTransacciones({ mes: mesAnterior }).subscribe({
+        next: (data) => this.transaccionesMesAnterior.set(data),
+        error: () => this.transaccionesMesAnterior.set([]),
+      });
+    } else {
+      this.transaccionesMesAnterior.set([]);
+    }
 
     if (this.esInmobiliario()) {
       this.inmobiliariaService.getInmuebles().subscribe({
@@ -1238,11 +2180,17 @@ export class AppComponent {
       this.inquilinos.set([]);
       this.contratos.set([]);
     }
+
+    this.cargarDatosEstadisticas();
   }
 
   // Finanzas
   actualizarTransaccion(campo: keyof Transaccion, valor: any): void {
-    this.nuevaTransaccion.update((t) => ({ ...t, [campo]: valor }));
+    const normalizado =
+      campo === 'walletId' || campo === 'categoriaId' || campo === 'inmuebleId' || campo === 'contratoId'
+        ? (valor === '' || valor === null || valor === undefined ? undefined : Number(valor))
+        : valor;
+    this.nuevaTransaccion.update((t) => ({ ...t, [campo]: normalizado }));
   }
 
   onContratoSeleccionado(valor: any): void {
@@ -1272,6 +2220,8 @@ export class AppComponent {
   cancelarEdicionTransaccion(): void {
     this.editandoTransaccionId.set(null);
     this.nuevaTransaccion.set({
+      walletId: this.wallets()[0]?.id,
+      categoriaId: this.categorias()[0]?.id,
       tipo: 'GASTO',
       fecha: new Date().toISOString().split('T')[0],
       importe: 0,
@@ -1281,8 +2231,8 @@ export class AppComponent {
 
   crearTransaccion(): void {
     const trans = this.nuevaTransaccion();
-    const walletId = trans.walletId || this.wallets()[0]?.id;
-    const categoriaId = trans.categoriaId;
+    const walletId = Number(trans.walletId || this.wallets()[0]?.id);
+    const categoriaId = Number(trans.categoriaId);
     if (!walletId || !categoriaId || !trans.importe || !trans.fecha) return;
 
     const payload: Record<string, unknown> = {
@@ -1309,14 +2259,16 @@ export class AppComponent {
       next: (res) => {
         console.log('Respuesta recibida:', res);
         this.editandoTransaccionId.set(null);
-        this.cargarWallets();
-        this.cargarDatos();
         this.nuevaTransaccion.set({
+          walletId: this.wallets()[0]?.id,
+          categoriaId: this.categorias()[0]?.id,
           tipo: 'GASTO',
           fecha: new Date().toISOString().split('T')[0],
           importe: 0,
           ocrProcesado: false,
         });
+        this.cargarWallets();
+        this.cargarDatos();
       },
       error: (err) => console.error(editId ? 'Error al actualizar transacción:' : 'Error al crear transacción:', err),
     });
@@ -1471,12 +2423,29 @@ export class AppComponent {
     );
   }
 
-  estadoContrato(contrato: Contrato): 'FINALIZADO' | 'NO_INICIADO' | 'COBRADO' | 'PENDIENTE' {
+  contratoCubiertoPorPagoBimestral(contrato: Contrato): boolean {
+    if (!contrato.id || (contrato.periodicidad ?? 'MENSUAL') !== 'BIMESTRAL') {
+      return false;
+    }
+    const mesAnterior = this.calcularMesAnterior(this.mesReferenciaCobro());
+    if (!mesAnterior) return false;
+    const tieneEnListaActual = this.transacciones().some(
+      (t) => t.tipo === 'INGRESO' && t.contratoId === contrato.id && t.fecha.startsWith(mesAnterior)
+    );
+    if (tieneEnListaActual) return true;
+    return this.transaccionesMesAnterior().some(
+      (t) => t.tipo === 'INGRESO' && t.contratoId === contrato.id && t.fecha.startsWith(mesAnterior)
+    );
+  }
+
+  estadoContrato(contrato: Contrato): 'FINALIZADO' | 'NO_INICIADO' | 'COBRADO' | 'CUBIERTO_BIMESTRAL' | 'PENDIENTE' {
     const mesConsulta = this.mesReferenciaCobro();
+    const hoy = new Date().toISOString().split('T')[0];
 
     if (contrato.fechaFin && contrato.fechaFin.trim().length >= 7) {
-      const mesFin = contrato.fechaFin.slice(0, 7);
-      if (mesConsulta > mesFin) {
+      const fechaFin = contrato.fechaFin.trim();
+      const mesFin = fechaFin.slice(0, 7);
+      if (mesConsulta > mesFin || (fechaFin.length >= 10 && fechaFin <= hoy && mesConsulta >= mesFin)) {
         return 'FINALIZADO';
       }
     }
@@ -1492,7 +2461,66 @@ export class AppComponent {
       return 'COBRADO';
     }
 
+    if (this.contratoCubiertoPorPagoBimestral(contrato)) {
+      return 'CUBIERTO_BIMESTRAL';
+    }
+
     return 'PENDIENTE';
+  }
+
+  cambiarFiltroContratoInmueble(valor: any): void {
+    this.filtroContratoInmuebleId.set(Number(valor) || 0);
+  }
+
+  inquilinoExpandido(id: number): boolean {
+    return this.inquilinosExpandidos().has(id);
+  }
+
+  toggleDetalleInquilino(id: number): void {
+    this.inquilinosExpandidos.update((actual) => {
+      const copia = new Set(actual);
+      if (copia.has(id)) {
+        copia.delete(id);
+      } else {
+        copia.add(id);
+      }
+      return copia;
+    });
+  }
+
+  finalizarContrato(contrato: Contrato): void {
+    if (!contrato.id) return;
+    const direccion = this.inmuebleNombre(contrato.inmuebleId);
+    const inquilino = this.inquilinoNombre(contrato.inquilinoId);
+    if (!confirm(`¿Seguro que deseas finalizar el contrato de ${inquilino} en "${direccion}" con fecha de hoy?`)) {
+      return;
+    }
+
+    const hoy = new Date().toISOString().split('T')[0];
+    const fechaInicio = (contrato.fechaInicio || hoy).trim();
+    const fechaFin = hoy < fechaInicio ? fechaInicio : hoy;
+
+    const payload: Record<string, unknown> = {
+      inmueble: { id: Number(contrato.inmuebleId) },
+      inquilino: { id: Number(contrato.inquilinoId) },
+      fechaInicio,
+      fechaFin,
+      importeMensual: Number(contrato.importeMensual),
+      fianza: Number(contrato.fianza) || 0,
+      periodicidad: contrato.periodicidad ?? 'MENSUAL',
+      contexto: this.contexto(),
+    };
+
+    this.inmobiliariaService.actualizarContrato(contrato.id, payload).subscribe({
+      next: () => {
+        this.errorContrato.set('');
+        this.cargarDatos();
+      },
+      error: (err) => {
+        console.error('Error al finalizar contrato:', err);
+        this.errorContrato.set(err?.error?.message || 'No se pudo finalizar el contrato.');
+      },
+    });
   }
 
   cobrarMes(contrato: Contrato): void {
@@ -1518,7 +2546,7 @@ export class AppComponent {
       importe: Number(contrato.importeMensual),
       tipo: 'INGRESO',
       fecha: fechaCobro,
-      descripcion: `Alquiler mensual (${mesRef}) - ${this.inquilinoNombre(contrato.inquilinoId)} (${this.inmuebleNombre(contrato.inmuebleId)})`,
+      descripcion: `Alquiler ${(contrato.periodicidad ?? 'MENSUAL') === 'BIMESTRAL' ? 'bimestral' : 'mensual'} (${mesRef}) - ${this.inquilinoNombre(contrato.inquilinoId)} (${this.inmuebleNombre(contrato.inmuebleId)})`,
       contexto: this.contexto(),
       wallet: { id: walletId },
       categoria: { id: categoria.id },
@@ -1539,35 +2567,41 @@ export class AppComponent {
   }
 
   actualizarTraspaso(campo: string, valor: any): void {
-    this.traspaso.update((t) => ({ ...t, [campo]: valor }));
+    const normalizado =
+      campo === 'walletOrigenId' || campo === 'walletDestinoId' ? Number(valor) : valor;
+    this.traspaso.update((t) => ({ ...t, [campo]: normalizado }));
   }
 
   realizarTraspaso(): void {
     const traspaso = this.traspaso();
-    const walletOrigenId = this.wallets()[0]?.id;
-    if (!walletOrigenId || !traspaso.contextoDestino || !traspaso.importe || !traspaso.fecha) return;
+    const walletOrigenId = Number(traspaso.walletOrigenId || this.wallets()[0]?.id);
+    const walletDestinoId = Number(traspaso.walletDestinoId || this.walletsDestinoTraspaso()[0]?.id);
+    if (!walletOrigenId || !walletDestinoId || walletOrigenId === walletDestinoId || !traspaso.importe || !traspaso.fecha) return;
 
-    console.log('Enviando traspaso:', {
+    const walletDestino = (this.todasWallets().length > 0 ? this.todasWallets() : this.wallets()).find(
+      (w) => w.id === walletDestinoId
+    );
+
+    const payload = {
       walletOrigenId,
-      contextoDestino: traspaso.contextoDestino,
-      importe: traspaso.importe,
+      walletDestinoId,
+      contextoDestino: walletDestino?.contexto as ContextoId | undefined,
+      importe: Number(traspaso.importe),
       fecha: traspaso.fecha,
       descripcion: traspaso.descripcion,
-    });
-    this.finanzasService.realizarTraspaso({
-      walletOrigenId,
-      contextoDestino: traspaso.contextoDestino,
-      importe: traspaso.importe,
-      fecha: traspaso.fecha,
-      descripcion: traspaso.descripcion,
-    }).subscribe({
+    };
+
+    console.log('Enviando traspaso:', payload);
+    this.finanzasService.realizarTraspaso(payload).subscribe({
       next: () => {
         console.log('Respuesta recibida: traspaso completado');
-        this.cargarWallets();
-        this.cargarDatos();
         this.traspaso.set({
+          walletOrigenId: this.wallets()[0]?.id,
+          walletDestinoId: this.walletsDestinoTraspaso()[0]?.id,
           fecha: new Date().toISOString().split('T')[0],
         });
+        this.cargarWallets();
+        this.cargarDatos();
       },
       error: (err) => console.error('Error al realizar traspaso:', err),
     });
@@ -1859,6 +2893,7 @@ export class AppComponent {
       fechaFin: undefined,
       importeMensual: undefined,
       fianza: 0,
+      periodicidad: 'MENSUAL',
     });
   }
 
@@ -1871,6 +2906,7 @@ export class AppComponent {
       fechaFin: cont.fechaFin,
       importeMensual: cont.importeMensual,
       fianza: cont.fianza,
+      periodicidad: cont.periodicidad ?? 'MENSUAL',
     });
     this.editandoContratoId.set(cont.id ?? null);
   }
@@ -1922,6 +2958,7 @@ export class AppComponent {
       fechaFin,
       importeMensual,
       fianza: Number(cont.fianza) || 0,
+      periodicidad: cont.periodicidad ?? 'MENSUAL',
       contexto: this.contexto(),
     };
 

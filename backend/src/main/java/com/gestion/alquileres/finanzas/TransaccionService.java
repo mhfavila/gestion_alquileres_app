@@ -248,15 +248,8 @@ public class TransaccionService {
     @Transactional
     public void realizarTraspaso(TraspasoRequest req) {
         Contexto contextoOrigen = ContextoHolder.get();
-        log.info("Iniciando traspaso: walletOrigenId={}, destino={}, importe={}, fecha={} (origen={})",
-                req.walletOrigenId(), req.contextoDestino(), req.importe(), req.fecha(), contextoOrigen);
-
-        if (req.contextoDestino() == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "contextoDestino es obligatorio");
-        }
-        if (req.contextoDestino().equals(contextoOrigen)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El contexto destino debe ser diferente al origen");
-        }
+        log.info("Iniciando traspaso: walletOrigenId={}, walletDestinoId={}, contextoDestino={}, importe={}, fecha={} (origen={})",
+                req.walletOrigenId(), req.walletDestinoId(), req.contextoDestino(), req.importe(), req.fecha(), contextoOrigen);
 
         Wallet walletOrigen = walletRepository.findById(req.walletOrigenId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
@@ -267,14 +260,35 @@ public class TransaccionService {
                     "Wallet origen pertenece a otro contexto: " + walletOrigen.getContexto());
         }
 
-        List<Wallet> walletsDestino = walletRepository.findByContextoOrderByNombreAsc(req.contextoDestino());
-        if (walletsDestino.isEmpty()) {
-            log.warn("Traspaso abortado: no hay wallets en el contexto destino {}", req.contextoDestino());
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "No existe ninguna wallet en el contexto destino: " + req.contextoDestino());
+        Wallet walletDestino;
+        if (req.walletDestinoId() != null) {
+            walletDestino = walletRepository.findById(req.walletDestinoId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                            "Wallet destino no encontrada con ID: " + req.walletDestinoId()));
+        } else if (req.contextoDestino() != null) {
+            if (req.contextoDestino().equals(contextoOrigen)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El contexto destino debe ser diferente al origen");
+            }
+            List<Wallet> walletsDestino = walletRepository.findByContextoConSaldoOrderByPrioridadPrincipal(req.contextoDestino());
+            if (walletsDestino.isEmpty()) {
+                log.warn("Traspaso abortado: no hay wallets en el contexto destino {}", req.contextoDestino());
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "No existe ninguna wallet en el contexto destino: " + req.contextoDestino());
+            }
+            walletDestino = walletsDestino.get(0);
+        } else {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Debe indicar walletDestinoId o contextoDestino");
         }
-        Wallet walletDestino = walletsDestino.get(0);
-        log.info("Traspaso: wallet origen ID {} -> wallet destino ID {} ('{}')", walletOrigen.getId(), walletDestino.getId(), walletDestino.getNombre());
+
+        if (walletOrigen.getId().equals(walletDestino.getId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "La wallet destino debe ser diferente a la wallet origen");
+        }
+
+        Contexto contextoDestino = walletDestino.getContexto();
+        log.info("Traspaso: wallet origen ID {} ('{}', {}) -> wallet destino ID {} ('{}', {})",
+                walletOrigen.getId(), walletOrigen.getNombre(), contextoOrigen,
+                walletDestino.getId(), walletDestino.getNombre(), contextoDestino);
 
         Categoria catOrigen = categoriaRepository.findByContextoAndNombreIgnoreCase(contextoOrigen, "Traspaso Interno");
         if (catOrigen == null) {
@@ -282,18 +296,20 @@ public class TransaccionService {
             catOrigen = categoriaRepository.save(catOrigen);
         }
 
-        Categoria catDestino = categoriaRepository.findByContextoAndNombreIgnoreCase(req.contextoDestino(), "Traspaso Interno");
+        Categoria catDestino = contextoDestino.equals(contextoOrigen)
+                ? catOrigen
+                : categoriaRepository.findByContextoAndNombreIgnoreCase(contextoDestino, "Traspaso Interno");
         if (catDestino == null) {
-            catDestino = new Categoria("Traspaso Interno", req.contextoDestino());
+            catDestino = new Categoria("Traspaso Interno", contextoDestino);
             catDestino = categoriaRepository.save(catDestino);
         }
 
-        String descSalida = "Traspaso a " + req.contextoDestino();
+        String descSalida = "Traspaso a " + walletDestino.getNombre() + " (" + contextoDestino + ")";
         if (req.descripcion() != null && !req.descripcion().isBlank()) {
             descSalida += ": " + req.descripcion();
         }
 
-        String descEntrada = "Traspaso desde " + contextoOrigen;
+        String descEntrada = "Traspaso desde " + walletOrigen.getNombre() + " (" + contextoOrigen + ")";
         if (req.descripcion() != null && !req.descripcion().isBlank()) {
             descEntrada += ": " + req.descripcion();
         }
@@ -303,7 +319,7 @@ public class TransaccionService {
         txSalida = repository.save(txSalida);
 
         Transaccion txEntrada = new Transaccion(req.importe(), TipoTransaccion.INGRESO, req.fecha(), descEntrada, walletDestino, catDestino);
-        txEntrada.setContexto(req.contextoDestino());
+        txEntrada.setContexto(contextoDestino);
         txEntrada = repository.save(txEntrada);
 
         txSalida.setTraspasoParId(txEntrada.getId());

@@ -1,6 +1,7 @@
 export type TipoTransaccion = 'INGRESO' | 'GASTO';
 export type TipoInmueble = 'CHALET' | 'PISO' | 'LOCAL' | 'GARAJE';
 export type Contexto = 'REAL_ESTATE' | 'HOME' | 'PERSONAL';
+export type PeriodicidadContrato = 'MENSUAL' | 'BIMESTRAL';
 
 export interface Wallet {
   id: number;
@@ -58,5 +59,6 @@ export interface Contrato {
   fechaFin?: string;
   importeMensual: number;
   fianza: number;
+  periodicidad?: PeriodicidadContrato;
   contexto: Contexto;
 }

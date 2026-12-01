@@ -7,6 +7,7 @@ import java.time.LocalDate;
 
 public record TraspasoRequest(
     Long walletOrigenId,
+    Long walletDestinoId,
     Contexto contextoDestino,
     BigDecimal importe,
     LocalDate fecha,
@@ -16,8 +17,8 @@ public record TraspasoRequest(
         if (walletOrigenId == null) {
             throw new IllegalArgumentException("walletOrigenId es obligatorio");
         }
-        if (contextoDestino == null) {
-            throw new IllegalArgumentException("contextoDestino es obligatorio");
+        if (walletDestinoId == null && contextoDestino == null) {
+            throw new IllegalArgumentException("walletDestinoId o contextoDestino es obligatorio");
         }
         if (importe == null || importe.signum() <= 0) {
             throw new IllegalArgumentException("importe debe ser mayor que cero");

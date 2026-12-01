@@ -27,6 +27,11 @@ public class WalletController {
         return service.obtenerPorContexto();
     }
 
+    @GetMapping("/todas")
+    public List<Wallet> listarTodas() {
+        return service.obtenerTodas();
+    }
+
     @PostMapping
     public Wallet crear(@RequestBody Wallet wallet) {
         return service.guardar(wallet);

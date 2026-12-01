@@ -46,6 +46,9 @@ public class Contrato {
     @Column(nullable = false, precision = 14, scale = 2)
     private BigDecimal fianza;
 
+    @Column(nullable = false, length = 20)
+    private String periodicidad = "MENSUAL";
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private Contexto contexto;
@@ -55,12 +58,18 @@ public class Contrato {
 
     public Contrato(Inmueble inmueble, Inquilino inquilino, LocalDate fechaInicio, LocalDate fechaFin,
                     BigDecimal importeMensual, BigDecimal fianza, Contexto contexto) {
+        this(inmueble, inquilino, fechaInicio, fechaFin, importeMensual, fianza, "MENSUAL", contexto);
+    }
+
+    public Contrato(Inmueble inmueble, Inquilino inquilino, LocalDate fechaInicio, LocalDate fechaFin,
+                    BigDecimal importeMensual, BigDecimal fianza, String periodicidad, Contexto contexto) {
         this.inmueble = inmueble;
         this.inquilino = inquilino;
         this.fechaInicio = fechaInicio;
         this.fechaFin = fechaFin;
         this.importeMensual = importeMensual;
         this.fianza = fianza;
+        this.periodicidad = periodicidad != null ? periodicidad : "MENSUAL";
         this.contexto = contexto;
     }
 
@@ -122,6 +131,14 @@ public class Contrato {
 
     public void setFianza(BigDecimal fianza) {
         this.fianza = fianza;
+    }
+
+    public String getPeriodicidad() {
+        return periodicidad != null ? periodicidad : "MENSUAL";
+    }
+
+    public void setPeriodicidad(String periodicidad) {
+        this.periodicidad = periodicidad;
     }
 
     public Contexto getContexto() {

@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS contratos (
     fecha_fin       DATE,
     importe_mensual NUMERIC(14, 2) NOT NULL CHECK (importe_mensual > 0),
     fianza          NUMERIC(14, 2) NOT NULL DEFAULT 0 CHECK (fianza >= 0),
+    periodicidad    VARCHAR(20)    NOT NULL DEFAULT 'MENSUAL' CHECK (periodicidad IN ('MENSUAL', 'BIMESTRAL')),
     contexto        VARCHAR(20)    NOT NULL CHECK (contexto IN ('REAL_ESTATE', 'HOME', 'PERSONAL')),
     CONSTRAINT fk_contratos_inmueble
         FOREIGN KEY (inmueble_id, contexto) REFERENCES inmuebles (id, contexto),
@@ -67,6 +68,8 @@ CREATE TABLE IF NOT EXISTS contratos (
     CONSTRAINT ck_contratos_fechas CHECK (fecha_fin IS NULL OR fecha_fin >= fecha_inicio),
     CONSTRAINT uq_contratos_id_contexto UNIQUE (id, contexto)
 );
+
+ALTER TABLE contratos ADD COLUMN IF NOT EXISTS periodicidad VARCHAR(20) NOT NULL DEFAULT 'MENSUAL' CHECK (periodicidad IN ('MENSUAL', 'BIMESTRAL'));
 
 CREATE TABLE IF NOT EXISTS transacciones (
     id              BIGSERIAL PRIMARY KEY,

@@ -1,7 +1,8 @@
 import { Injectable } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { Inmueble, Inquilino, Contrato } from './models';
+import { CONTEXTO_HEADER, ContextoId } from './context.service';
 
 @Injectable({ providedIn: 'root' })
 export class InmobiliariaService {
@@ -10,8 +11,9 @@ export class InmobiliariaService {
   constructor(private readonly http: HttpClient) {}
 
   // Inmuebles
-  getInmuebles(): Observable<Inmueble[]> {
-    return this.http.get<Inmueble[]>(`${this.baseUrl}/inmuebles`);
+  getInmuebles(contextoOverride?: ContextoId): Observable<Inmueble[]> {
+    const headers = contextoOverride ? new HttpHeaders({ [CONTEXTO_HEADER]: contextoOverride }) : undefined;
+    return this.http.get<Inmueble[]>(`${this.baseUrl}/inmuebles`, { headers });
   }
 
   createInmueble(inmueble: Record<string, unknown>): Observable<Inmueble> {

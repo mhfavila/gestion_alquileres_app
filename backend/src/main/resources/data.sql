@@ -31,6 +31,15 @@ INSERT INTO categorias (nombre, contexto) VALUES
     ('Traspaso Interno',  'PERSONAL')
 ON CONFLICT (nombre, contexto) DO NOTHING;
 
+-- Actualizar contrato bimestral de la plaza de garaje FLECHA-PLAZA-47 / David Paellas si existe
+UPDATE contratos c
+SET periodicidad = 'BIMESTRAL'
+FROM inmuebles i, inquilinos q
+WHERE c.inmueble_id = i.id
+  AND c.inquilino_id = q.id
+  AND (i.referencia = 'FLECHA-PLAZA-47' OR q.nombre ILIKE '%David Paellas%' OR (c.importe_mensual = 140.00 AND i.tipo = 'GARAJE'))
+  AND c.periodicidad <> 'BIMESTRAL';
+
 -- Ajustar secuencias respetando tablas vacías (is_called = false si MAX(id) es NULL)
 SELECT setval(pg_get_serial_sequence('wallets', 'id'), COALESCE(MAX(id), 1), MAX(id) IS NOT NULL) FROM wallets;
 SELECT setval(pg_get_serial_sequence('categorias', 'id'), COALESCE(MAX(id), 1), MAX(id) IS NOT NULL) FROM categorias;

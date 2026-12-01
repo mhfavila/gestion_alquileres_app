@@ -27,7 +27,12 @@ public class WalletService {
     public List<Wallet> obtenerPorContexto() {
         Contexto contexto = ContextoHolder.get();
         log.info("Listando wallets con saldo agregado en 1 sola query del contexto {}", contexto);
-        return repository.findByContextoConSaldoOrderByNombreAsc(contexto);
+        return repository.findByContextoConSaldoOrderByPrioridadPrincipal(contexto);
+    }
+
+    public List<Wallet> obtenerTodas() {
+        log.info("Listando todas las wallets de todos los contextos para traspasos");
+        return repository.findAllConSaldoOrderByPrioridadPrincipal();
     }
 
     public Wallet guardar(Wallet wallet) {
